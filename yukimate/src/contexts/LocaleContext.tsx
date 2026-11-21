@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { syncPushPreferences } from '@/services/notificationService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { getLocales } from 'expo-localization';
 import React, { createContext, useContext, useEffect, useState } from 'react';
@@ -74,14 +75,9 @@ export function LocaleProvider({ children }: { children: React.ReactNode }) {
             // 2. AsyncStorageに保存
             await AsyncStorage.setItem(LOCALE_STORAGE_KEY, newLocale);
 
-            // 3. プロフィールを更新
-            const { data: { session } } = await supabase.auth.getSession();
-            if (session?.user) {
-                await supabase
-                    .from('profiles')
-                    .update({ languages: [newLocale] })
-                    .eq('user_id', session.user.id);
-            }
+            // 3. 通知の言語も合わせる（通知の文面はサーバーが端末の言語で作る）
+            //    ※ プロフィールの「話せる言語」（複数選択）は、アプリの表示言語とは別なので書き換えない
+            void syncPushPreferences();
         } catch (error) {
             console.error('Error setting locale:', error);
             throw error;

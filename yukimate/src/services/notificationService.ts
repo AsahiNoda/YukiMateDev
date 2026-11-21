@@ -1,148 +1,95 @@
 import { supabase } from '@/lib/supabase';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import { translations } from '@/i18n/translations';
-import type { Locale } from '@/contexts/LocaleContext';
+import { Platform } from 'react-native';
+
+/**
+ * プッシュ通知の送り方
+ *
+ * アプリは他の人のトークン（通知の宛先）を読めない（RLS）。そのため以前は、相手のトークンが見つからず
+ * イベント直前のリマインダー（端末の中で予約するもの）以外の通知が届いていなかった。
+ * 今は「何が起きたか」だけを Edge Function `send-notification` に送り、宛先・文面・送ってよいかの確認は
+ * サーバーが行う。受け取る人の言語と通知設定は、その人の端末がトークンと一緒にサーバーへ保存している。
+ */
 
 const NOTIFICATION_SETTINGS_KEY = '@notification_settings';
-const LOCALE_STORAGE_KEY = '@locale';
+/** LocaleContext と同じキー */
+const LOCALE_STORAGE_KEY = '@app_locale';
 
-interface NotificationSettings {
-  pushEnabled: boolean;
-  eventApplications: boolean;
-  eventReminders: boolean;
-  eventCancellations: boolean;
-  newParticipants: boolean;
-  newApplications: boolean;
-  starredUserEvents: boolean;
-  chatMessages: boolean;
-  postEventReminders: boolean;
+// ---------------------------------------------------------------------------
+// この端末のトークン（受け取る側）
+
+/** この端末のプッシュ通知トークン（取得できたら useNotifications が入れる） */
+let currentDeviceToken: string | null = null;
+
+export function setCurrentDeviceToken(token: string | null) {
+  currentDeviceToken = token;
 }
 
-/**
- * 通知設定を取得
- */
-async function getNotificationSettings(): Promise<NotificationSettings> {
+async function readLocalPreferences() {
+  const [locale, settings] = await Promise.all([
+    AsyncStorage.getItem(LOCALE_STORAGE_KEY).catch(() => null),
+    AsyncStorage.getItem(NOTIFICATION_SETTINGS_KEY).catch(() => null),
+  ]);
+  let prefs: Record<string, boolean> = {};
   try {
-    const savedSettings = await AsyncStorage.getItem(NOTIFICATION_SETTINGS_KEY);
-    if (savedSettings) {
-      return JSON.parse(savedSettings);
-    }
-  } catch (error) {
-    console.error('通知設定の取得エラー:', error);
+    if (settings) prefs = JSON.parse(settings);
+  } catch {
+    // 壊れていたら既定（すべてON）
   }
-
-  // デフォルト設定（全てON）
-  return {
-    pushEnabled: true,
-    eventApplications: true,
-    eventReminders: true,
-    eventCancellations: true,
-    newParticipants: true,
-    newApplications: true,
-    starredUserEvents: true,
-    chatMessages: true,
-    postEventReminders: true,
-  };
+  return { locale: locale === 'en' ? 'en' : 'ja', prefs };
 }
 
 /**
- * 通知が有効かチェック
+ * トークンを今のユーザーに登録する（言語・通知設定も一緒に）。
+ * 同じ端末に残っている別の人の登録はサーバー側で外れる。
  */
-async function isNotificationEnabled(settingKey: keyof NotificationSettings): Promise<boolean> {
-  const settings = await getNotificationSettings();
-  return settings.pushEnabled && settings[settingKey];
-}
-
-/**
- * 現在のロケールを取得
- */
-async function getCurrentLocale(): Promise<Locale> {
+export async function saveNotificationToken(_userId: string, token: string, deviceType?: 'ios' | 'android') {
   try {
-    const savedLocale = await AsyncStorage.getItem(LOCALE_STORAGE_KEY);
-    return (savedLocale as Locale) || 'ja';
-  } catch (error) {
-    console.error('ロケール取得エラー:', error);
-    return 'ja';
-  }
-}
-
-/**
- * 通知文字列を取得（プレースホルダー置換付き）
- */
-function getNotificationText(
-  locale: Locale,
-  key: string,
-  replacements: Record<string, string | number> = {}
-): string {
-  const keys = key.split('.');
-  let value: any = translations[locale];
-
-  for (const k of keys) {
-    value = value?.[k];
-  }
-
-  if (typeof value !== 'string') {
-    return key;
-  }
-
-  // プレースホルダーを置換
-  let result = value;
-  for (const [placeholder, replacement] of Object.entries(replacements)) {
-    result = result.replace(`{${placeholder}}`, String(replacement));
-  }
-
-  return result;
-}
-
-
-/**
- * 通知トークンをデータベースに保存
- */
-export async function saveNotificationToken(userId: string, token: string, deviceType?: 'ios' | 'android') {
-  try {
-    const { error } = await supabase
-      .from('notification_tokens')
-      .upsert({
-        user_id: userId,
-        token: token,
-        device_type: deviceType,
-        updated_at: new Date().toISOString(),
-      }, {
-        onConflict: 'user_id,token'
-      });
-
+    const { locale, prefs } = await readLocalPreferences();
+    const { error } = await supabase.rpc('register_push_token', {
+      p_token: token,
+      p_device_type: deviceType ?? null,
+      p_locale: locale,
+      p_prefs: prefs,
+    });
     if (error) {
-      console.error('❌ 通知トークン保存エラー:', error);
+      console.warn('通知トークンの保存に失敗:', error.message);
       return { success: false, error };
     }
-
-    console.log('✅ 通知トークンを保存しました');
     return { success: true };
   } catch (error) {
-    console.error('❌ 通知トークン保存例外:', error);
+    console.warn('通知トークンの保存に失敗:', error);
     return { success: false, error };
   }
 }
 
 /**
- * ユーザーの通知トークンを取得
+ * 通知設定・言語を変えたときに呼ぶ。この端末の登録にも反映して、受け取る通知が設定どおりになるようにする。
  */
-export async function getUserNotificationTokens(userId: string): Promise<string[]> {
+export async function syncPushPreferences() {
+  if (!currentDeviceToken) return;
   try {
-    const { data, error } = await supabase
-      .from('notification_tokens')
-      .select('token')
-      .eq('user_id', userId);
-
-    if (error) {
-      console.error('❌ 通知トークン取得エラー:', error);
-      return [];
-    }
-
-    return data?.map(t => t.token) || [];
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.user) return;
+    await saveNotificationToken(session.user.id, currentDeviceToken, Platform.OS === 'ios' ? 'ios' : 'android');
   } catch (error) {
-    console.error('❌ 通知トークン取得例外:', error);
-    return [];
+    console.warn('通知設定の反映をスキップ:', error);
+  }
+}
+
+/**
+ * ログアウトの直前に、この端末のトークンを今のユーザーから外す
+ * （外さないと、ログアウトした端末や次にログインした別の人の端末に通知が届く）。
+ * ログイン中でないと消せない（RLS）ので、必ず signOut より前に呼ぶ。失敗してもログアウトは止めない。
+ */
+export async function removeCurrentDeviceToken() {
+  if (!currentDeviceToken) return;
+  try {
+    const { data: { session } } = await supabase.auth.getSession();
+    if (!session?.user) return;
+    await deleteNotificationToken(session.user.id, currentDeviceToken);
+  } catch (error) {
+    console.warn('通知トークンの削除をスキップ:', error);
   }
 }
 
@@ -150,386 +97,74 @@ export async function getUserNotificationTokens(userId: string): Promise<string[
  * 通知トークンを削除
  */
 export async function deleteNotificationToken(userId: string, token: string) {
-  try {
-    const { error } = await supabase
-      .from('notification_tokens')
-      .delete()
-      .eq('user_id', userId)
-      .eq('token', token);
+  const { error } = await supabase.from('notification_tokens').delete().eq('user_id', userId).eq('token', token);
+  if (error) {
+    console.warn('通知トークンの削除に失敗:', error.message);
+    return { success: false, error };
+  }
+  return { success: true };
+}
 
+// ---------------------------------------------------------------------------
+// 通知を送る（送る側）
+
+type PushRequest =
+  | { type: 'new_chat_message'; eventId: string; preview?: string }
+  | { type: 'new_application'; eventId: string }
+  | { type: 'event_application_approved' | 'event_application_rejected'; eventId: string; recipientId: string }
+  | { type: 'event_member_removed'; eventId: string; recipientId: string }
+  | { type: 'event_cancelled'; eventId: string }
+  | { type: 'starred_user_event'; eventId: string; subjectUserId: string }
+  | { type: 'channel_join_request'; channelId: string }
+  | { type: 'channel_join_approved'; channelId: string; recipientId: string };
+
+/**
+ * 起きたことをサーバーに知らせる。宛先・文面・送ってよいかはサーバーが決める。
+ * 通知が送れなくても元の操作（メッセージ送信・承認など）は成功のままにするため、例外は投げない。
+ */
+export async function requestPush(request: PushRequest) {
+  try {
+    const { data, error } = await supabase.functions.invoke('send-notification', { body: request });
     if (error) {
-      console.error('❌ 通知トークン削除エラー:', error);
+      console.warn(`[push] ${request.type} を送れませんでした:`, error.message);
       return { success: false, error };
     }
-
-    console.log('✅ 通知トークンを削除しました');
-    return { success: true };
+    return { success: true, data };
   } catch (error) {
-    console.error('❌ 通知トークン削除例外:', error);
+    console.warn(`[push] ${request.type} を送れませんでした:`, error);
     return { success: false, error };
   }
 }
 
-/**
- * プッシュ通知を送信（Supabase Edge Function経由）
- */
-export async function sendPushNotification(
-  userId: string,
-  title: string,
-  body: string,
-  data?: any
-) {
-  try {
-    // ユーザーの通知トークンを取得
-    const tokens = await getUserNotificationTokens(userId);
+/** イベント申請が承認された（申請した人へ） */
+export const notifyEventApplicationApproved = (applicantUserId: string, eventId: string) =>
+  requestPush({ type: 'event_application_approved', eventId, recipientId: applicantUserId });
 
-    if (tokens.length === 0) {
-      console.warn('⚠️ 通知トークンが見つかりません:', userId);
-      return { success: false, error: 'No tokens found' };
-    }
+/** イベント申請が見送られた（申請した人へ） */
+export const notifyEventApplicationRejected = (applicantUserId: string, eventId: string) =>
+  requestPush({ type: 'event_application_rejected', eventId, recipientId: applicantUserId });
 
-    // すべてのトークンに通知を送信
-    const results = await Promise.all(
-      tokens.map(async (token) => {
-        const { data: response, error } = await supabase.functions.invoke('send-notification', {
-          body: {
-            token,
-            title,
-            body,
-            data,
-          },
-        });
+/** 主催者がメンバーを外した（外された人へ） */
+export const notifyEventMemberRemoved = (removedUserId: string, eventId: string) =>
+  requestPush({ type: 'event_member_removed', eventId, recipientId: removedUserId });
 
-        if (error) {
-          console.error('❌ 通知送信エラー:', error);
-          return { success: false, error };
-        }
+/** イベントを中止した（参加者全員へ。status を cancelled にしたあとに呼ぶ） */
+export const notifyEventCancelled = (eventId: string) => requestPush({ type: 'event_cancelled', eventId });
 
-        return { success: true, response };
-      })
-    );
+/** 参加申請を送った（ホストへ） */
+export const notifyNewApplication = (eventId: string) => requestPush({ type: 'new_application', eventId });
 
-    const allSuccess = results.every(r => r.success);
-    console.log(allSuccess ? '✅ 通知を送信しました' : '⚠️ 一部の通知送信に失敗しました');
+/** subject を★登録している人へ：subject がホストする／参加する */
+export const notifyStarredUserEvent = (eventId: string, subjectUserId: string) =>
+  requestPush({ type: 'starred_user_event', eventId, subjectUserId });
 
-    return { success: allSuccess, results };
-  } catch (error) {
-    console.error('❌ 通知送信例外:', error);
-    return { success: false, error };
-  }
-}
+/** イベントチャットに送った（ホストと参加者へ。本文の頭を添える） */
+export const notifyNewChatMessage = (eventId: string, preview?: string) =>
+  requestPush({ type: 'new_chat_message', eventId, preview });
 
-/**
- * イベント申請が承認された時の通知
- */
-export async function notifyEventApplicationApproved(
-  applicantUserId: string,
-  eventTitle: string,
-  eventId: string
-) {
-  // 通知設定をチェック
-  const enabled = await isNotificationEnabled('eventApplications');
-  if (!enabled) {
-    console.log('⚠️ イベント申請通知が無効のためスキップ');
-    return { success: false, error: 'Notification disabled by user settings' };
-  }
+/** チャンネルへの参加をリクエストした（オーナー・モデレーターへ） */
+export const notifyChannelJoinRequest = (channelId: string) => requestPush({ type: 'channel_join_request', channelId });
 
-  const locale = await getCurrentLocale();
-  const title = getNotificationText(locale, 'notifications.eventApplicationApproved.title');
-  const body = getNotificationText(locale, 'notifications.eventApplicationApproved.body', { eventTitle });
-
-  return await sendPushNotification(
-    applicantUserId,
-    title,
-    body,
-    {
-      type: 'event_application_approved',
-      eventId,
-    }
-  );
-}
-
-/**
- * イベント申請が却下された時の通知
- */
-export async function notifyEventApplicationRejected(
-  applicantUserId: string,
-  eventTitle: string,
-  eventId: string
-) {
-  // 通知設定をチェック
-  const enabled = await isNotificationEnabled('eventApplications');
-  if (!enabled) {
-    console.log('⚠️ イベント申請通知が無効のためスキップ');
-    return { success: false, error: 'Notification disabled by user settings' };
-  }
-
-  const locale = await getCurrentLocale();
-  const title = getNotificationText(locale, 'notifications.eventApplicationRejected.title');
-  const body = getNotificationText(locale, 'notifications.eventApplicationRejected.body', { eventTitle });
-
-  return await sendPushNotification(
-    applicantUserId,
-    title,
-    body,
-    {
-      type: 'event_application_rejected',
-      eventId,
-    }
-  );
-}
-
-/**
- * 主催者がメンバーをイベントから外した時の通知（外された本人へ）
- */
-export async function notifyEventMemberRemoved(
-  removedUserId: string,
-  eventTitle: string,
-  eventId: string
-) {
-  const locale = await getCurrentLocale();
-  const title = getNotificationText(locale, 'notifications.eventMemberRemoved.title');
-  const body = getNotificationText(locale, 'notifications.eventMemberRemoved.body', { eventTitle });
-
-  return await sendPushNotification(
-    removedUserId,
-    title,
-    body,
-    {
-      type: 'event_member_removed',
-      eventId,
-    }
-  );
-}
-
-/**
- * イベント開始のリマインダー通知
- */
-export async function notifyEventStarting(
-  participantUserId: string,
-  eventTitle: string,
-  eventId: string,
-  minutesUntilStart: number
-) {
-  // 通知設定をチェック
-  const enabled = await isNotificationEnabled('eventReminders');
-  if (!enabled) {
-    console.log('⚠️ イベントリマインダー通知が無効のためスキップ');
-    return { success: false, error: 'Notification disabled by user settings' };
-  }
-
-  const locale = await getCurrentLocale();
-  const title = getNotificationText(locale, 'notifications.eventStarting.title');
-  const body = getNotificationText(locale, 'notifications.eventStarting.body', {
-    eventTitle,
-    minutes: minutesUntilStart
-  });
-
-  return await sendPushNotification(
-    participantUserId,
-    title,
-    body,
-    {
-      type: 'event_starting',
-      eventId,
-    }
-  );
-}
-
-/**
- * イベントがキャンセルされた時の通知
- */
-export async function notifyEventCancelled(
-  participantUserId: string,
-  eventTitle: string,
-  eventId: string
-) {
-  // 通知設定をチェック
-  const enabled = await isNotificationEnabled('eventCancellations');
-  if (!enabled) {
-    console.log('⚠️ イベントキャンセル通知が無効のためスキップ');
-    return { success: false, error: 'Notification disabled by user settings' };
-  }
-
-  const locale = await getCurrentLocale();
-  const title = getNotificationText(locale, 'notifications.eventCancelled.title');
-  const body = getNotificationText(locale, 'notifications.eventCancelled.body', { eventTitle });
-
-  return await sendPushNotification(
-    participantUserId,
-    title,
-    body,
-    {
-      type: 'event_cancelled',
-      eventId,
-    }
-  );
-}
-
-/**
- * 新しい参加者がイベントに参加した時の通知（ホスト向け）
- */
-export async function notifyNewParticipant(
-  hostUserId: string,
-  participantName: string,
-  eventTitle: string,
-  eventId: string
-) {
-  // 通知設定をチェック
-  const enabled = await isNotificationEnabled('newParticipants');
-  if (!enabled) {
-    console.log('⚠️ 新しい参加者通知が無効のためスキップ');
-    return { success: false, error: 'Notification disabled by user settings' };
-  }
-
-  const locale = await getCurrentLocale();
-  const title = getNotificationText(locale, 'notifications.newParticipant.title');
-  const body = getNotificationText(locale, 'notifications.newParticipant.body', {
-    participantName,
-    eventTitle
-  });
-
-  return await sendPushNotification(
-    hostUserId,
-    title,
-    body,
-    {
-      type: 'new_participant',
-      eventId,
-    }
-  );
-}
-
-/**
- * イベント終了6時間後のPostEventAction通知
- */
-export async function notifyPostEventAction(
-  participantUserId: string,
-  eventTitle: string,
-  eventId: string
-) {
-  // 通知設定をチェック
-  const enabled = await isNotificationEnabled('postEventReminders');
-  if (!enabled) {
-    console.log('⚠️ イベント後の評価通知が無効のためスキップ');
-    return { success: false, error: 'Notification disabled by user settings' };
-  }
-
-  const locale = await getCurrentLocale();
-  const title = getNotificationText(locale, 'notifications.postEventAction.title');
-  const body = getNotificationText(locale, 'notifications.postEventAction.body', { eventTitle });
-
-  return await sendPushNotification(
-    participantUserId,
-    title,
-    body,
-    {
-      type: 'post_event_action',
-      eventId,
-    }
-  );
-}
-
-/**
- * 新しい参加申請が送られてきた時の通知（ホスト向け）
- */
-export async function notifyNewApplication(
-  hostUserId: string,
-  applicantName: string,
-  eventTitle: string,
-  eventId: string
-) {
-  // 通知設定をチェック
-  const enabled = await isNotificationEnabled('newApplications');
-  if (!enabled) {
-    console.log('⚠️ 新しい参加申請通知が無効のためスキップ');
-    return { success: false, error: 'Notification disabled by user settings' };
-  }
-
-  const locale = await getCurrentLocale();
-  const title = getNotificationText(locale, 'notifications.newApplication.title');
-  const body = getNotificationText(locale, 'notifications.newApplication.body', {
-    applicantName,
-    eventTitle
-  });
-
-  return await sendPushNotification(
-    hostUserId,
-    title,
-    body,
-    {
-      type: 'new_application',
-      eventId,
-    }
-  );
-}
-
-/**
- * ★登録したユーザーがホストまたはイベントに参加した時の通知
- */
-export async function notifyStarredUserEvent(
-  userId: string,
-  starredUserName: string,
-  eventTitle: string,
-  eventId: string,
-  isHost: boolean
-) {
-  // 通知設定をチェック
-  const enabled = await isNotificationEnabled('starredUserEvents');
-  if (!enabled) {
-    console.log('⚠️ ★登録ユーザーイベント通知が無効のためスキップ');
-    return { success: false, error: 'Notification disabled by user settings' };
-  }
-
-  const locale = await getCurrentLocale();
-  const title = getNotificationText(locale, isHost ? 'notifications.starredUserEvent.titleHost' : 'notifications.starredUserEvent.titleParticipant');
-  const body = getNotificationText(locale, isHost ? 'notifications.starredUserEvent.bodyHost' : 'notifications.starredUserEvent.bodyParticipant', {
-    starredUserName,
-    eventTitle
-  });
-
-  return await sendPushNotification(
-    userId,
-    title,
-    body,
-    {
-      type: 'starred_user_event',
-      eventId,
-    }
-  );
-}
-
-/**
- * イベントチャットに新しいメッセージが送られた時の通知
- */
-export async function notifyNewChatMessage(
-  participantUserId: string,
-  senderName: string,
-  eventTitle: string,
-  eventId: string
-) {
-  // 通知設定をチェック
-  const enabled = await isNotificationEnabled('chatMessages');
-  if (!enabled) {
-    console.log('⚠️ チャットメッセージ通知が無効のためスキップ');
-    return { success: false, error: 'Notification disabled by user settings' };
-  }
-
-  const locale = await getCurrentLocale();
-  const title = getNotificationText(locale, 'notifications.newChatMessage.title');
-  const body = getNotificationText(locale, 'notifications.newChatMessage.body', {
-    senderName,
-    eventTitle
-  });
-
-  return await sendPushNotification(
-    participantUserId,
-    title,
-    body,
-    {
-      type: 'new_chat_message',
-      eventId,
-    }
-  );
-}
-
+/** チャンネルへの参加を承認した（リクエストした人へ） */
+export const notifyChannelJoinApproved = (channelId: string, requesterUserId: string) =>
+  requestPush({ type: 'channel_join_approved', channelId, recipientId: requesterUserId });

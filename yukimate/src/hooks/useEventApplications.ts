@@ -211,15 +211,8 @@ export function useEventApplications() {
       const application = applications.find(app => app.id === applicationId);
       if (application?.event?.title) {
         console.log('📤 Sending approval notification...');
-        await notifyEventApplicationApproved(
-          applicantUserId,
-          application.event.title,
-          eventId
-        );
-
-        // ホストに新規参加者通知を送信
-        const { notifyHostOfNewParticipant } = await import('@/services/eventNotificationService');
-        await notifyHostOfNewParticipant(eventId, application.event.title, applicantUserId);
+        await notifyEventApplicationApproved(applicantUserId, eventId);
+        // 「新しい参加者」をホストに知らせる通知は送らない（承認したのがホスト本人のため）
 
         // ★登録ユーザーに参加通知を送信
         const { notifyStarredUsersOfParticipation } = await import('@/hooks/useEventCreation');
@@ -250,11 +243,7 @@ export function useEventApplications() {
       // 通知を送信
       if (application?.event?.title && application?.applicant?.id) {
         console.log('📤 Sending rejection notification...');
-        await notifyEventApplicationRejected(
-          application.applicant.id,
-          application.event.title,
-          application.event.id
-        );
+        await notifyEventApplicationRejected(application.applicant.id, application.event.id);
       }
 
       return { success: true };

@@ -2,6 +2,7 @@ import { fontSize, fontWeight } from '@/constants/spacing';
 import { Colors } from '@/constants/theme';
 import { useTranslation } from '@/hooks/useTranslation';
 import { IconSymbol } from '@components/ui/icon-symbol';
+import { syncPushPreferences } from '@/services/notificationService';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import React, { useEffect, useState } from 'react';
@@ -73,6 +74,8 @@ export default function NotificationSettingsScreen() {
     try {
       await AsyncStorage.setItem(NOTIFICATION_SETTINGS_KEY, JSON.stringify(newSettings));
       setSettings(newSettings);
+      // 受け取る通知はサーバーが端末の設定を見て決めるので、サーバーにも反映する
+      void syncPushPreferences();
     } catch (error) {
       console.error(t('notificationSettings.saveError'), error);
       Alert.alert(t('common.error'), t('notificationSettings.saveFailed'));

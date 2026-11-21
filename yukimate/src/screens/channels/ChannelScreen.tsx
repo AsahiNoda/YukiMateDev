@@ -26,6 +26,7 @@ import { useTranslation } from '@/hooks/useTranslation';
 import { Ionicons } from '@expo/vector-icons';
 import { Image } from 'expo-image';
 import * as ImagePicker from 'expo-image-picker';
+import { launchImageLibrarySafe } from '@/lib/safeImagePicker';
 import { router, useLocalSearchParams } from 'expo-router';
 import React, { useEffect, useState } from 'react';
 import {
@@ -140,7 +141,7 @@ export default function ChannelScreen() {
       Alert.alert(t('postModal.permissionError'), t('postModal.photoLibraryAccess'));
       return;
     }
-    const result = await ImagePicker.launchImageLibraryAsync({
+    const result = await launchImageLibrarySafe({
       mediaTypes: ['images'],
       allowsMultipleSelection: remaining > 1,
       selectionLimit: remaining,

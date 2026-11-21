@@ -702,7 +702,7 @@ export default function EventDetailScreen() {
 
               setParticipants((prev) => prev.filter((p) => p.userId !== participant.userId));
               setEvent((prev) => (prev ? { ...prev, spotsTaken: Math.max(0, prev.spotsTaken - 1) } : prev));
-              notifyEventMemberRemoved(participant.userId, event.title, event.id).catch(() => {});
+              notifyEventMemberRemoved(participant.userId, event.id).catch(() => {});
               Alert.alert(t('eventDetail.removeMemberDone'));
             } catch (err) {
               console.warn('[removeMember] failed', err);

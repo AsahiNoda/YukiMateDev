@@ -1,4 +1,5 @@
 import * as ImagePicker from 'expo-image-picker';
+import { launchCameraSafe, launchImageLibrarySafe } from '@/lib/safeImagePicker';
 import * as FileSystem from 'expo-file-system/legacy';
 import { supabase } from './supabase';
 import { Alert } from 'react-native';
@@ -29,7 +30,7 @@ export async function pickAndUploadImage(
     console.log('✅ Permission granted');
 
     // 画像を選択
-    const result = await ImagePicker.launchImageLibraryAsync({
+    const result = await launchImageLibrarySafe({
       mediaTypes: ['images'],
       allowsEditing: true,
       aspect: imageType === 'avatar' ? [1, 1] : [16, 9],
@@ -156,7 +157,7 @@ export async function pickAndUploadProfilePostImage(
       return null;
     }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
+    const result = await launchImageLibrarySafe({
       mediaTypes: ['images'],
       allowsEditing: true,
       aspect: [1, 1],
@@ -228,7 +229,7 @@ export async function takePhotoAndUpload(
     }
 
     // カメラを起動
-    const result = await ImagePicker.launchCameraAsync({
+    const result = await launchCameraSafe({
       allowsEditing: true,
       aspect: imageType === 'avatar' ? [1, 1] : [16, 9],
       quality: 0.8,

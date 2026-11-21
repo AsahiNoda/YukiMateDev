@@ -22,6 +22,7 @@ import { decode } from 'base64-arraybuffer';
 import { syncEventReminders } from '@/services/eventNotificationService';
 import { Ionicons } from '@expo/vector-icons';
 import * as ImagePicker from 'expo-image-picker';
+import { launchImageLibrarySafe } from '@/lib/safeImagePicker';
 import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { useQueryClient } from '@tanstack/react-query';
 import React, { useEffect, useState } from 'react';
@@ -270,7 +271,7 @@ export default function CreateEventScreen() {
 
     // 一度に複数選べる（残りの枚数まで）
     const remaining = 3 - selectedImages.length;
-    const result = await ImagePicker.launchImageLibraryAsync({
+    const result = await launchImageLibrarySafe({
       mediaTypes: ['images'],
       allowsEditing: false, // Cropを無効化 - アスペクト比を保持
       allowsMultipleSelection: remaining > 1,
@@ -349,18 +350,6 @@ export default function CreateEventScreen() {
             try {
               setLoading(true);
 
-              // 中止する前に参加者に通知を送信
-              if (params.eventId && title) {
-                try {
-                  const { notifyEventCancellation } = await import('@/services/eventNotificationService');
-                  await notifyEventCancellation(params.eventId, title);
-                  console.log('✅ Sent cancellation notifications to participants');
-                } catch (notifyError) {
-                  console.error('Failed to send cancellation notifications:', notifyError);
-                  // 通知失敗してもイベント削除は続行
-                }
-              }
-
               // 物理削除はしない：status を cancelled にして記録は残す
               // （参加・主催の実績、チャット・評価の履歴、通報があったときの確認のため）。
               // 中止したイベントは、さがす・ホーム・ゲレンデページ・チャット・自分の投稿一覧に出ない
@@ -373,6 +362,10 @@ export default function CreateEventScreen() {
               if (error) throw error;
               // RLS で更新できないとエラーにならず 0 件になる
               if (!cancelled || cancelled.length === 0) throw new Error('event not cancelled');
+
+              // 参加者に知らせる（中止したあとに送る。宛先はサーバーが探す。失敗しても中止はそのまま）
+              const { notifyEventCancellation } = await import('@/services/eventNotificationService');
+              if (params.eventId) await notifyEventCancellation(params.eventId);
 
               queryClient.invalidateQueries({ queryKey: ['resortPage', 'upcomingEvents'] });
               queryClient.invalidateQueries({ queryKey: ['home'] });

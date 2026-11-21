@@ -1,4 +1,5 @@
 import { supabase } from '@/lib/supabase';
+import { removeCurrentDeviceToken } from '@/services/notificationService';
 import type { UserGear, UserRole } from '@/types';
 import { Session, User } from '@supabase/supabase-js';
 import React, { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
@@ -284,6 +285,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   async function signOut() {
     try {
+      // この端末に通知が届かないよう、先にトークンを外す（ログイン中でないと消せない）
+      await removeCurrentDeviceToken();
       const { error } = await supabase.auth.signOut();
       if (error) throw error;
     } catch (error) {

@@ -4,6 +4,7 @@ import { RemovablePhoto } from '@/components/ui/RemovablePhoto';
 import { useAppColors } from '@/hooks/useAppColors';
 import { uploadChatImage } from '@/lib/chatImageUpload';
 import * as ImagePicker from 'expo-image-picker';
+import { launchImageLibrarySafe } from '@/lib/safeImagePicker';
 import { getResortName } from '@/utils/resort-helpers';
 import { IconSymbol } from '@/components/ui/icon-symbol';
 import { borderRadius, fontSize, fontWeight, spacing } from '@/constants/spacing';
@@ -572,7 +573,7 @@ export default function EventChatScreen() {
       Alert.alert(t('postModal.permissionError'), t('postModal.photoLibraryAccess'));
       return;
     }
-    const result = await ImagePicker.launchImageLibraryAsync({ mediaTypes: ['images'], quality: 0.8 });
+    const result = await launchImageLibrarySafe({ mediaTypes: ['images'], quality: 0.8 });
     if (result.canceled || !result.assets[0]) return;
     const asset = result.assets[0];
     setPickedImage({ uri: asset.uri, width: asset.width, height: asset.height });
@@ -666,28 +667,12 @@ export default function EventChatScreen() {
       // 一時IDを実際のIDに置き換え
       setMessages((prev) => prev.map((msg) => (msg.id === tempId ? sentMessage as any : msg)));
 
-      // 他の参加者に通知を送信
-      // 送信ボタンの解除を待たせないよう、完了を待たずに並列で送る（以前は参加者ごとに直列で待っていた）
-      if (event && currentUserProfile) {
-        const senderName = currentUserProfile.display_name || 'Someone';
-        const recipients = event.participants.filter(
-          (participant: any) => participant.user.id !== currentUserId
-        );
-        import('@/services/notificationService')
-          .then(({ notifyNewChatMessage }) =>
-            Promise.all(
-              recipients.map((participant: any) =>
-                notifyNewChatMessage(participant.user.id, senderName, event.title, params.eventId).catch(
-                  (notifyError: any) => console.error('Failed to send chat notification:', notifyError)
-                )
-              )
-            )
-          )
-          .catch((notifyError) => {
-            console.error('Failed to send chat notification:', notifyError);
-            // 通知失敗してもメッセージ送信は成功として扱う
-          });
-      }
+      // ホストと他の参加者に通知する（宛先・文面はサーバーが決める。完了は待たない）
+      import('@/services/notificationService')
+        .then(({ notifyNewChatMessage }) => notifyNewChatMessage(params.eventId, messageContent || undefined))
+        .catch(() => {
+          // 通知が送れなくてもメッセージ送信は成功のまま
+        });
 
       // PostgreSQL changesで自動的に他のユーザーに通知されます
       console.log('✅ Message sent, will be broadcast via PostgreSQL changes');

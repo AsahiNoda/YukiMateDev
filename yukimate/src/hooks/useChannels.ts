@@ -3,6 +3,7 @@ import { uploadChatImage } from '@/lib/chatImageUpload';
 import { supabase } from '@/lib/supabase';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useRef } from 'react';
+import { notifyChannelJoinApproved, notifyChannelJoinRequest } from '@/services/notificationService';
 
 /**
  * テーマ別チャンネル（イベントとは別の、誰でも開設できるチャット）。
@@ -477,6 +478,8 @@ export function useChannelActions() {
       const { error } = await supabase.rpc('request_channel_join', { p_channel: channelId });
       if (error) throw error;
       refreshRequests();
+      // オーナー・モデレーターに知らせる（完了は待たない）
+      void notifyChannelJoinRequest(channelId);
     },
 
     /** 自分のリクエストを取り消す（承認・見送りの前だけ） */
@@ -503,6 +506,8 @@ export function useChannelActions() {
       });
       if (error) throw error;
       refreshRequests();
+      // 承認したら本人に知らせる（見送りは知らせない）
+      if (approve) void notifyChannelJoinApproved(channelId, requesterUserId);
     },
 
     async leaveChannel(channelId: string) {

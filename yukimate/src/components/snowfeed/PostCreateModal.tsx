@@ -12,6 +12,7 @@ import { IconSymbol } from '@components/ui/icon-symbol';
 import { ResortSearch } from '@components/snowfeed/ResortSearch';
 import { useColorScheme } from '@hooks/use-color-scheme';
 import * as ImagePicker from 'expo-image-picker';
+import { launchImageLibrarySafe } from '@/lib/safeImagePicker';
 import React, { useEffect, useState } from 'react';
 import { Image } from 'expo-image';
 import {
@@ -122,7 +123,7 @@ export function PostCreateModal({
       return;
     }
 
-    const result = await ImagePicker.launchImageLibraryAsync({
+    const result = await launchImageLibrarySafe({
       mediaTypes: ImagePicker.MediaTypeOptions.Images,
       allowsEditing: true,
       aspect: [4, 3],

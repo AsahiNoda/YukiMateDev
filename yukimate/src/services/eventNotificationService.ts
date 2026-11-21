@@ -2,7 +2,7 @@ import type { Locale } from '@/contexts/LocaleContext';
 import { getTranslation } from '@/i18n/translations';
 import { supabase } from '@/lib/supabase';
 import * as Notifications from 'expo-notifications';
-import { notifyEventCancelled, notifyNewParticipant } from './notificationService';
+import { notifyEventCancelled } from './notificationService';
 
 /** イベント開始の何分前に知らせるか */
 export const EVENT_REMINDER_MINUTES = 30;
@@ -109,80 +109,8 @@ export async function syncEventReminders(userId: string, locale: Locale): Promis
 }
 
 /**
- * イベントキャンセル時に全参加者に通知
+ * イベントを中止したら参加者全員に知らせる（status を cancelled にしたあとに呼ぶ。宛先はサーバーが探す）
  */
-export async function notifyEventCancellation(eventId: string, eventTitle: string) {
-  try {
-    // イベントの参加者を取得
-    const { data: participants, error } = await supabase
-      .from('event_participants')
-      .select('user_id, users!event_participants_user_id_fkey(id)')
-      .eq('event_id', eventId)
-      .is('left_at', null);
-
-    if (error) {
-      console.error('❌ Error fetching participants for cancellation:', error);
-      return;
-    }
-
-    console.log(`📤 Notifying ${participants?.length || 0} participants of cancellation`);
-
-    // 各参加者に通知を送信
-    for (const participant of participants || []) {
-      await notifyEventCancelled(participant.user_id, eventTitle, eventId);
-    }
-
-    console.log('✅ Sent cancellation notifications to all participants');
-  } catch (error) {
-    console.error('❌ Error notifying event cancellation:', error);
-  }
-}
-
-/**
- * 新規参加者がイベントに参加した時にホストに通知
- */
-export async function notifyHostOfNewParticipant(
-  eventId: string,
-  eventTitle: string,
-  participantUserId: string
-) {
-  try {
-    // イベントのホストを取得
-    const { data: event, error: eventError } = await supabase
-      .from('posts_events')
-      .select('host_user_id')
-      .eq('id', eventId)
-      .single();
-
-    if (eventError || !event) {
-      console.error('❌ Error fetching event host:', eventError);
-      return;
-    }
-
-    // 参加者のプロフィールを取得
-    const { data: profile, error: profileError } = await supabase
-      .from('profiles')
-      .select('display_name')
-      .eq('user_id', participantUserId)
-      .single();
-
-    if (profileError) {
-      console.error('❌ Error fetching participant profile:', profileError);
-      return;
-    }
-
-    const participantName = profile?.display_name || '新しいユーザー';
-
-    // ホストに通知を送信
-    await notifyNewParticipant(
-      event.host_user_id,
-      participantName,
-      eventTitle,
-      eventId
-    );
-
-    console.log('✅ Notified host of new participant');
-  } catch (error) {
-    console.error('❌ Error notifying host of new participant:', error);
-  }
+export async function notifyEventCancellation(eventId: string, _eventTitle?: string) {
+  await notifyEventCancelled(eventId);
 }
