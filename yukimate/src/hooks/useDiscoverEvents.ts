@@ -381,9 +381,9 @@ export async function applyToEvent(
       }
     }
 
-    // ホストに知らせる（宛先・文面はサーバーが決める。失敗しても申請は成功のまま）
-    const { notifyNewApplication } = await import('@/services/notificationService');
-    await notifyNewApplication(eventId);
+    // ホストに知らせる（宛先・文面はサーバーが決める。失敗しても申請は成功のまま）。
+    // 送信に数秒かかることがあるので待たない（待つと申請ボタンがそのぶん固まる）
+    void import('@/services/notificationService').then(({ notifyNewApplication }) => notifyNewApplication(eventId));
 
     return { success: true };
   } catch (error) {

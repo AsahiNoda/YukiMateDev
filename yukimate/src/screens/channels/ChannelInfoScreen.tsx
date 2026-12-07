@@ -4,7 +4,9 @@ import { Chip } from '@/components/ui/Chip';
 import { PillButton } from '@/components/ui/PillButton';
 import { borderRadius, fontSize, fontWeight, spacing, touchTarget } from '@/constants/spacing';
 import { useAppColors } from '@/hooks/useAppColors';
+import { LinkifiedText } from '@/components/ui/LinkifiedText';
 import {
+  canEditChannel,
   channelErrorKey,
   channelKindLabelKey,
   useChannel,
@@ -22,7 +24,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 /**
  * チャンネル情報：説明・種類・メンバー一覧。
- * オーナー：モデレーターの任命・解除、メンバーを外す、アーカイブ。
+ * オーナー：名前・説明などの編集、モデレーターの任命・解除、メンバーを外す、アーカイブ。
  * モデレーター：メンバーを外す。メンバー：退出・通報。
  */
 export default function ChannelInfoScreen() {
@@ -150,6 +152,17 @@ export default function ChannelInfoScreen() {
           {t('channels.info')}
         </Text>
         <View style={styles.flex} />
+        {channel && canEditChannel(myRole) && !isArchived ? (
+          <Pressable
+            onPress={() => router.push({ pathname: '/channel-edit/[channelId]', params: { channelId: channel.id } } as any)}
+            style={styles.iconButton}
+            accessibilityRole="button"
+            accessibilityLabel={t('channels.edit')}
+            testID="channel-edit"
+          >
+            <Ionicons name="create-outline" size={22} color={c.text} />
+          </Pressable>
+        ) : null}
         {channel && !isOwner ? (
           <Pressable
             onPress={() => setReporting(true)}
@@ -176,7 +189,11 @@ export default function ChannelInfoScreen() {
             <Text style={[styles.meta, { color: c.textMuted }]}>{t('channels.ownerName', { name: channel.ownerName })}</Text>
           </View>
 
-          {channel.description ? <Text style={[styles.description, { color: c.text }]}>{channel.description}</Text> : null}
+          {channel.description ? (
+            <LinkifiedText style={[styles.description, { color: c.text }]} linkStyle={{ color: c.tintText }}>
+              {channel.description}
+            </LinkifiedText>
+          ) : null}
 
           <View style={[styles.kindBox, { backgroundColor: c.backgroundSecondary }]}>
             <Text style={[styles.kindTitle, { color: c.text }]}>

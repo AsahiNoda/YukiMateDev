@@ -194,8 +194,20 @@ export async function reportPost(postId: string, reporterUserId: string, reason:
   return { success: !error, error: error?.message };
 }
 
-/** 自分の投稿を削除する。RLS で消せなかったとき（0件）も失敗として返す */
+/**
+ * 自分の投稿を削除する（ソフトデリート：行は残して deleted_at を入れる。スタッツ用に履歴を残すため）。
+ * 削除済みは RLS で一覧から見えなくなる。スキーマ：supabase/migrations/20261201000000_soft_delete_feed_posts.sql
+ * 消せなかったとき（他人の投稿・もう消えている）も失敗として返す。
+ */
 export async function deleteOwnPost(postId: string, userId: string) {
+  const rpc = await supabase.rpc('soft_delete_feed_post' as any, { p_post: postId } as any);
+  if (!rpc.error) {
+    return rpc.data === true ? { success: true } : { success: false, error: 'not deleted' };
+  }
+  // マイグレーション未適用（関数が無い）ときだけ、これまでの削除を使う
+  const missingFunction = rpc.error.code === 'PGRST202' || rpc.error.code === '42883';
+  if (!missingFunction) return { success: false, error: rpc.error.message };
+
   const { data, error } = await supabase
     .from('feed_posts')
     .delete()

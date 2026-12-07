@@ -6,6 +6,20 @@ import { useEffect, useRef } from 'react';
 /** 届いたリクエスト数のキャッシュキー。承認・却下のあとに invalidate する */
 export const pendingRequestsKey = (userId?: string) => ['pendingRequests', userId] as const;
 
+/**
+ * Realtime の変更通知から件数を取り直す。
+ * このフックはタブバーとホームの2か所で使われ、1回の申請・承認で変更通知が何件も届くので、
+ * 全部の呼び出しで1つのタイマーを共有し、0.5秒以内の続けての通知は1回の取り直しにまとめる。
+ */
+let invalidateTimer: ReturnType<typeof setTimeout> | null = null;
+function scheduleInvalidate(queryClient: ReturnType<typeof useQueryClient>) {
+  if (invalidateTimer) clearTimeout(invalidateTimer);
+  invalidateTimer = setTimeout(() => {
+    invalidateTimer = null;
+    queryClient.invalidateQueries({ queryKey: ['pendingRequests'] });
+  }, 500);
+}
+
 async function fetchPendingCount(userId: string): Promise<number> {
   const [events, channels] = await Promise.all([fetchEventCount(userId), fetchChannelCount(userId)]);
   return events + channels;
@@ -66,14 +80,11 @@ export function usePendingRequestCount(): number {
 
   useEffect(() => {
     if (!userId) return;
+    const refresh = () => scheduleInvalidate(queryClient);
     const channel = supabase
       .channel(channelName)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_applications' }, () => {
-        queryClient.invalidateQueries({ queryKey: ['pendingRequests'] });
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'channel_join_requests' }, () => {
-        queryClient.invalidateQueries({ queryKey: ['pendingRequests'] });
-      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'event_applications' }, refresh)
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'channel_join_requests' }, refresh)
       .subscribe();
     return () => {
       supabase.removeChannel(channel);

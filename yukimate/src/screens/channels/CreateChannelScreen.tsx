@@ -8,14 +8,17 @@ import {
   CHANNEL_KINDS,
   CHANNEL_NAME_MAX,
   CHANNEL_OWN_LIMIT,
+  canEditChannel,
+  useChannel,
   useChannelActions,
   type ChannelKind,
 } from '@/hooks/useChannels';
 import { useTranslation } from '@/hooks/useTranslation';
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
-import React, { useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Alert,
   KeyboardAvoidingView,
   Platform,
@@ -31,17 +34,36 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 /** ホームの天気カードと同じ角の丸み */
 const CARD_RADIUS = 20;
 
-/** チャンネルを作る：名前・説明・参加のしかた（オープン／プライベート）・種類（種類はあとから変えられない） */
+/**
+ * チャンネルを作る：名前・説明・参加のしかた（オープン／プライベート）・種類（種類はあとから変えられない）
+ * channelId を付けて開くと編集（オーナーだけ）：名前・説明・参加のしかたを変えられる。種類は表示だけ。
+ */
 export default function CreateChannelScreen() {
   const c = useAppColors();
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
   const actions = useChannelActions();
+  const { channelId } = useLocalSearchParams<{ channelId?: string }>();
+  const editing = !!channelId;
+  const detail = useChannel(channelId);
+  const editable = !editing || canEditChannel(detail.data?.myRole ?? null);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [kind, setKind] = useState<ChannelKind>('chat');
   const [isPublic, setIsPublic] = useState(true);
   const [saving, setSaving] = useState(false);
+
+  // 編集：今の値を一度だけ入れる（取り直しで入力中の文字を消さない）
+  const filled = useRef(false);
+  const current = detail.data?.channel;
+  useEffect(() => {
+    if (!editing || !current || filled.current) return;
+    filled.current = true;
+    setName(current.name);
+    setDescription(current.description ?? '');
+    setKind(current.kind);
+    setIsPublic(current.isPublic);
+  }, [editing, current]);
 
   const handleCreate = async () => {
     if (!name.trim()) {
@@ -50,6 +72,11 @@ export default function CreateChannelScreen() {
     }
     setSaving(true);
     try {
+      if (editing) {
+        await actions.updateChannel(channelId!, { name, description, isPublic });
+        router.back();
+        return;
+      }
       const id = await actions.createChannel({ name, description, kind, isPublic });
       router.replace({ pathname: '/channel/[channelId]', params: { channelId: id } } as any);
     } catch (error) {
@@ -58,6 +85,21 @@ export default function CreateChannelScreen() {
       setSaving(false);
     }
   };
+
+  if (editing && (detail.isPending || !current || !editable)) {
+    return (
+      <View style={[styles.container, styles.centered, { backgroundColor: c.background, paddingTop: insets.top }]}>
+        {detail.isPending ? (
+          <ActivityIndicator color={c.tint} />
+        ) : (
+          <>
+            <Text style={[styles.intro, { color: c.text }]}>{t(current ? 'channels.actionFailed' : 'channels.notFound')}</Text>
+            <PillButton title={t('common.back')} variant="secondary" onPress={() => router.back()} />
+          </>
+        )}
+      </View>
+    );
+  }
 
   return (
     <KeyboardAvoidingView
@@ -69,7 +111,7 @@ export default function CreateChannelScreen() {
           <Ionicons name="chevron-back" size={24} color={c.text} />
         </Pressable>
         <Text style={[styles.headerTitle, { color: c.text }]} accessibilityRole="header">
-          {t('channels.createTitle')}
+          {t(editing ? 'channels.editTitle' : 'channels.createTitle')}
         </Text>
       </View>
 
@@ -77,7 +119,7 @@ export default function CreateChannelScreen() {
         contentContainerStyle={[styles.content, { paddingBottom: insets.bottom + spacing.xl }]}
         keyboardShouldPersistTaps="handled"
       >
-        <Text style={[styles.intro, { color: c.textMuted }]}>{t('channels.about')}</Text>
+        {editing ? null : <Text style={[styles.intro, { color: c.textMuted }]}>{t('channels.about')}</Text>}
 
         <Text style={[styles.label, { color: c.textLabel }]}>{t('channels.nameLabel')}</Text>
         <TextInput
@@ -125,24 +167,32 @@ export default function CreateChannelScreen() {
         />
 
         <Text style={[styles.label, { color: c.textLabel }]}>{t('channels.kindLabel')}</Text>
-        <ChoiceList
-          selected={kind}
-          onSelect={setKind}
-          options={CHANNEL_KINDS.map((value) => ({
-            value,
-            title: t(channelKindLabelKey(value)),
-          }))}
-          testIDPrefix="channel-kind"
-        />
+        {editing ? (
+          // 種類はあとから変えられない（DB のトリガーも元に戻す）ので、今の種類だけを見せる
+          <View style={[styles.choiceCard, styles.lockedKind, { backgroundColor: c.glassCardBackground, borderColor: c.glassCardBorder }]}>
+            <Text style={[styles.choiceTitle, { color: c.text }]}>{t(channelKindLabelKey(kind))}</Text>
+            <Text style={[styles.choiceDesc, { color: c.textMuted }]}>{t('channels.kindNote')}</Text>
+          </View>
+        ) : (
+          <ChoiceList
+            selected={kind}
+            onSelect={setKind}
+            options={CHANNEL_KINDS.map((value) => ({
+              value,
+              title: t(channelKindLabelKey(value)),
+            }))}
+            testIDPrefix="channel-kind"
+          />
+        )}
 
 
         <PillButton
-          title={t('channels.createButton')}
+          title={t(editing ? 'channels.saveButton' : 'channels.createButton')}
           onPress={handleCreate}
           loading={saving}
           disabled={saving || !name.trim()}
           style={styles.submit}
-          testID="channel-create-submit"
+          testID={editing ? 'channel-edit-submit' : 'channel-create-submit'}
         />
       </ScrollView>
     </KeyboardAvoidingView>
@@ -213,6 +263,16 @@ function ChoiceList<T extends string>({
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+  },
+  centered: {
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: spacing.md,
+  },
+  lockedKind: {
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    gap: 2,
   },
   header: {
     flexDirection: 'row',

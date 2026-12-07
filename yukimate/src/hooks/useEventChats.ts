@@ -1,6 +1,7 @@
 import { supabase, getAuthUser } from '@/lib/supabase';
 import type { EventChat, EventMessage } from '@types';
 import { useEffect, useRef, useState } from 'react';
+import { AppState } from 'react-native';
 
 /**
  * 参加中・主催中イベントのチャット一覧
@@ -12,6 +13,8 @@ import { useEffect, useRef, useState } from 'react';
  *   （RPC 未作成の環境ではチャットごとの取得に自動でフォールバック）
  * - 新着メッセージのリアルタイム購読は自分のチャットIDだけにフィルタし、
  *   受信時は一覧全体を再取得せず該当チャットだけを更新する
+ * - アプリがバックグラウンドの間は Realtime が止まり、その間のメッセージは届かない（通知だけ届く）。
+ *   そのため前面に戻ったとき・購読がつなぎ直されたときに、静かに取り直して最新メッセージを合わせる
  */
 
 type LatestMessageRow = {
@@ -119,6 +122,10 @@ export function useEventChats() {
   const [error, setError] = useState<string | null>(null);
   const [chatIds, setChatIds] = useState<string[]>([]);
   const isMountedRef = useRef(true);
+  // 同じ名前の Realtime チャンネルを2つ作るとあとから作った方が届かなくなるので、フックごとに名前を分ける
+  const channelSuffix = useRef(Math.random().toString(36).slice(2)).current;
+  // 取り直しが重なったとき、古い結果で新しい結果を上書きしない
+  const fetchSeqRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -126,6 +133,17 @@ export function useEventChats() {
     return () => {
       isMountedRef.current = false;
     };
+  }, []);
+
+  // 前面に戻ったら取り直す（バックグラウンド中のメッセージは Realtime では届かない）
+  useEffect(() => {
+    let last = AppState.currentState;
+    const sub = AppState.addEventListener('change', (next) => {
+      if (next === 'active' && last !== 'active') fetchEventChats({ silent: true });
+      last = next;
+    });
+    return () => sub.remove();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   // リアルタイムサブスクリプション: 参加状態の変更を監視
@@ -141,7 +159,7 @@ export function useEventChats() {
 
       // event_participantsテーブルの変更を監視
       participantsChannel = supabase
-        .channel('event-participants-changes')
+        .channel(`event-participants-changes:${channelSuffix}`)
         .on(
           'postgres_changes',
           {
@@ -179,8 +197,10 @@ export function useEventChats() {
     // Realtime の in フィルタは最大100件まで
     const filter = chatIds.length <= 100 ? `chat_id=in.(${chatIds.join(',')})` : undefined;
 
+    // 2回目以降の SUBSCRIBED は「切れてつなぎ直した」なので、その間に来たメッセージを取り直す
+    let subscribedOnce = false;
     const messagesChannel = supabase
-      .channel('event-messages-changes')
+      .channel(`event-messages-changes:${channelSuffix}`)
       .on(
         'postgres_changes',
         {
@@ -215,11 +235,23 @@ export function useEventChats() {
           });
 
           setChats((prev) =>
-            sortChats(prev.map((chat) => (chat.id === message.chatId ? { ...chat, messages: [message] } : chat)))
+            sortChats(
+              prev.map((chat) => {
+                if (chat.id !== message.chatId) return chat;
+                // 取り直しの結果の方が新しいときは置き換えない
+                const current = chat.messages[0];
+                if (current && new Date(current.createdAt).getTime() > new Date(message.createdAt).getTime()) return chat;
+                return { ...chat, messages: [message] };
+              })
+            )
           );
         }
       )
-      .subscribe();
+      .subscribe((status) => {
+        if (status !== 'SUBSCRIBED') return;
+        if (subscribedOnce) fetchEventChats({ silent: true });
+        subscribedOnce = true;
+      });
 
     return () => {
       supabase.removeChannel(messagesChannel);
@@ -229,6 +261,8 @@ export function useEventChats() {
   }, [chatIdsKey]);
 
   async function fetchEventChats(options: { silent?: boolean } = {}) {
+    const seq = ++fetchSeqRef.current;
+    const isLatest = () => isMountedRef.current && seq === fetchSeqRef.current;
     try {
       if (!options.silent) setLoading(true);
       setError(null);
@@ -260,7 +294,7 @@ export function useEventChats() {
       const allEventIds = [...new Set([...participantEventIds, ...hostEventIdsWithParticipants])];
 
       if (allEventIds.length === 0) {
-        if (isMountedRef.current) {
+        if (isLatest()) {
           setChats([]);
           setChatIds([]);
         }
@@ -346,20 +380,27 @@ export function useEventChats() {
         };
       });
 
-      if (!isMountedRef.current) return;
+      if (!isLatest()) return;
 
       // チャットIDのリストを保存（リアルタイムサブスクリプション用）
       setChatIds(eventChats.map((c) => c.id));
       setChats(sortChats(eventChats));
     } catch (err: any) {
       console.error('Fetch event chats error:', err);
-      if (isMountedRef.current) {
+      if (isLatest()) {
         setError(err.message || 'チャットの取得に失敗しました');
       }
     } finally {
-      if (isMountedRef.current) setLoading(false);
+      if (isLatest()) setLoading(false);
     }
   }
 
-  return { chats, loading, error, refetch: () => fetchEventChats() };
+  return {
+    chats,
+    loading,
+    error,
+    refetch: () => fetchEventChats(),
+    /** 読み込み表示を出さずに取り直す（画面に戻ったとき・未読数が変わったとき） */
+    refresh: () => fetchEventChats({ silent: true }),
+  };
 }

@@ -211,12 +211,15 @@ export function useEventApplications() {
       const application = applications.find(app => app.id === applicationId);
       if (application?.event?.title) {
         console.log('📤 Sending approval notification...');
-        await notifyEventApplicationApproved(applicantUserId, eventId);
+        // 送信に数秒かかることがあるので待たない（待つと承認ボタンがそのぶん固まる。失敗しても承認は成功のまま）
+        void notifyEventApplicationApproved(applicantUserId, eventId);
         // 「新しい参加者」をホストに知らせる通知は送らない（承認したのがホスト本人のため）
 
-        // ★登録ユーザーに参加通知を送信
-        const { notifyStarredUsersOfParticipation } = await import('@/hooks/useEventCreation');
-        await notifyStarredUsersOfParticipation(applicantUserId, application.event.title, eventId);
+        // ★登録ユーザーに参加通知を送信（これも待たない）
+        const eventTitle = application.event.title;
+        void import('@/hooks/useEventCreation').then(({ notifyStarredUsersOfParticipation }) =>
+          notifyStarredUsersOfParticipation(applicantUserId, eventTitle, eventId)
+        );
 
         // イベント開始リマインダーは、承認されたユーザー本人の端末が syncEventReminders で予約する
         // （ここ＝ホストの端末で予約すると、ホストに入ってしまうため）
@@ -243,7 +246,8 @@ export function useEventApplications() {
       // 通知を送信
       if (application?.event?.title && application?.applicant?.id) {
         console.log('📤 Sending rejection notification...');
-        await notifyEventApplicationRejected(application.applicant.id, application.event.id);
+        // 待たない（送信に数秒かかることがある）
+        void notifyEventApplicationRejected(application.applicant.id, application.event.id);
       }
 
       return { success: true };

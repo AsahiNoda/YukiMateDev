@@ -1,9 +1,12 @@
 import { useMarkChatRead } from '@/hooks/useUnreadCounts';
+import { useKeyboardInset } from '@/hooks/useKeyboardInset';
+import { LinkifiedText } from '@/components/ui/LinkifiedText';
 import { RemovablePhoto } from '@/components/ui/RemovablePhoto';
 import { ChannelPostSheet, formatChannelTime, ReactionPills } from '@/components/channels/ChannelParts';
 import { ImageViewer } from '@/components/ImageViewer';
 import { ReportSheet } from '@/components/ReportSheet';
 import { PillButton } from '@/components/ui/PillButton';
+import { Chip } from '@/components/ui/Chip';
 import { borderRadius, fontSize, fontWeight, spacing, touchTarget } from '@/constants/spacing';
 import { useAppColors } from '@/hooks/useAppColors';
 import {
@@ -33,10 +36,8 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
   Pressable,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -61,8 +62,8 @@ const imageHeightFor = (media: ChannelMedia, width: number) => {
  *   chat          … 吹き出しのチャット（下が新しい）
  *   media_only    … 写真だけのチャット（吹き出し・下が新しい。チャットと同じ並び）
  *   reaction_only … お知らせのフィード。メンバーは絵文字を押すだけ
- * 投稿の長押しでリアクション・通報・削除。参加していない人は読むだけ（下に「参加する」）。
- * プライベートは参加していないと中身が見えない（下に「参加をリクエスト」）。
+ * 投稿の長押しでリアクション・通報・削除。
+ * 参加していない人には会話ではなくチャンネルの概要（説明・種類・人数・オーナー）と「参加する」／「参加をリクエスト」を出す。
  */
 export default function ChannelScreen() {
   const c = useAppColors();
@@ -84,6 +85,8 @@ export default function ChannelScreen() {
   // プライベートでメンバーでない：投稿は RLS で返ってこないので、空ではなく案内を出す
   const locked = !!channel && !channel.isPublic && !role;
   const requestStatus = detail.data?.requestStatus ?? null;
+  // 参加していない（アーカイブ済みは除く）：会話の代わりに概要を出す
+  const showOverview = !!channel && !role && !isArchived;
 
   const [menuPost, setMenuPost] = useState<ChannelPost | null>(null);
   const [reportPostId, setReportPostId] = useState<string | null>(null);
@@ -103,25 +106,8 @@ export default function ChannelScreen() {
     markRead();
   }, [markRead]);
 
-  // 入力欄をキーボードの真上に（EventChatScreen と同じやり方）
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
-  useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, (e) => {
-      setKeyboardVisible(true);
-      if (Platform.OS === 'android') setAndroidKeyboardHeight(e.endCoordinates.height);
-    });
-    const hideSub = Keyboard.addListener(hideEvent, () => {
-      setKeyboardVisible(false);
-      setAndroidKeyboardHeight(0);
-    });
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
+  // 入力欄をキーボードの真上に（EventChatScreen と同じ useKeyboardInset）
+  const keyboard = useKeyboardInset();
 
   const list = posts.data ?? [];
 
@@ -282,7 +268,12 @@ export default function ChannelScreen() {
               </Pressable>
             ))}
             {item.body ? (
-              <Text style={[styles.bubbleText, { color: own ? c.primaryButtonText : c.text }]}>{item.body}</Text>
+              <LinkifiedText
+                style={[styles.bubbleText, { color: own ? c.primaryButtonText : c.text }]}
+                linkStyle={{ color: own ? c.primaryButtonText : c.tintText }}
+              >
+                {item.body}
+              </LinkifiedText>
             ) : null}
           </Pressable>
           <ReactionPills post={item} canReact={canReact} onToggle={(emoji) => toggleReaction(item, emoji)} />
@@ -320,7 +311,11 @@ export default function ChannelScreen() {
             <Ionicons name="ellipsis-horizontal" size={18} color={c.textLabel} />
           </Pressable>
         </View>
-        {item.body ? <Text style={[styles.feedBody, { color: c.text }]}>{item.body}</Text> : null}
+        {item.body ? (
+          <LinkifiedText style={[styles.feedBody, { color: c.text }]} linkStyle={{ color: c.tintText }}>
+            {item.body}
+          </LinkifiedText>
+        ) : null}
         {item.media.map((media, i) => (
           <Pressable
             key={`${item.id}_${i}`}
@@ -349,10 +344,10 @@ export default function ChannelScreen() {
 
   // ---------- 下の帯（入力欄・参加・お知らせ） ----------
 
-  const bottomPadding = spacing.sm + (keyboardVisible ? 0 : insets.bottom);
+  const bottomPadding = spacing.sm + keyboard.safeBottom;
 
   const renderFooter = () => {
-    if (!channel) return null;
+    if (!channel || showOverview) return null;
     if (isArchived) return <FooterNotice text={t('channels.archived')} paddingBottom={bottomPadding} />;
     if (!role) {
       if (detail.data?.banned) return <FooterNotice text={t('channels.banned')} paddingBottom={bottomPadding} />;
@@ -463,12 +458,7 @@ export default function ChannelScreen() {
   const loading = detail.isPending || (!!channel && posts.isPending);
 
   return (
-    <KeyboardAvoidingView
-      style={[styles.container, { backgroundColor: c.background, paddingTop: insets.top, paddingBottom: androidKeyboardHeight }]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      enabled={Platform.OS === 'ios'}
-      keyboardVerticalOffset={0}
-    >
+    <View style={[styles.container, { backgroundColor: c.background, paddingTop: insets.top, paddingBottom: keyboard.bottom }]}>
       <View style={[styles.header, { borderBottomColor: c.divider }]}>
         <Pressable onPress={() => router.back()} style={styles.iconButton} accessibilityRole="button" accessibilityLabel={t('common.back')}>
           <Ionicons name="chevron-back" size={24} color={c.text} />
@@ -505,6 +495,54 @@ export default function ChannelScreen() {
         <View style={[styles.flex, styles.empty]}>
           <Text style={[styles.emptyTitle, { color: c.text }]}>{t('channels.notFound')}</Text>
         </View>
+      ) : showOverview ? (
+        <ScrollView
+          style={styles.flex}
+          contentContainerStyle={[styles.overview, { paddingBottom: insets.bottom + spacing.xl }]}
+          testID="channel-overview"
+        >
+          <Text style={[styles.overviewName, { color: c.text }]}>{channel.name}</Text>
+          <View style={styles.overviewChips}>
+            <Chip label={t(channel.isPublic ? 'channels.visibilityOpen' : 'channels.visibilityPrivate')} tone="neutral" />
+            <Chip label={t(channelKindLabelKey(channel.kind))} tone="tint" />
+            <Chip label={t('channels.memberCount', { count: channel.memberCount })} tone="neutral" />
+          </View>
+          <Text style={[styles.overviewMeta, { color: c.textMuted }]}>{t('channels.ownerName', { name: channel.ownerName })}</Text>
+          <View style={[styles.overviewCard, { backgroundColor: c.backgroundSecondary }]}>
+            {channel.description ? (
+              <LinkifiedText style={[styles.overviewDesc, { color: c.text }]} linkStyle={{ color: c.tintText }}>
+                {channel.description}
+              </LinkifiedText>
+            ) : (
+              <Text style={[styles.overviewDesc, { color: c.textMuted }]}>{t('channels.noDescription')}</Text>
+            )}
+          </View>
+          {detail.data?.banned ? (
+            <Text style={[styles.notice, { color: c.textMuted }]}>{t('channels.banned')}</Text>
+          ) : !channel.isPublic && requestStatus === 'rejected' ? (
+            <Text style={[styles.notice, { color: c.textMuted }]}>{t('channels.requestRejected')}</Text>
+          ) : (
+            <View style={styles.overviewAction}>
+              <Text style={[styles.overviewHint, { color: c.textMuted }]}>
+                {t(channel.isPublic ? 'channels.overviewJoinHint' : 'channels.overviewRequestHint')}
+              </Text>
+              {channel.isPublic ? (
+                <PillButton title={t('channels.join')} onPress={handleJoin} loading={joining} fill testID="channel-join" />
+              ) : requestStatus === 'pending' ? (
+                <PillButton
+                  title={t('channels.requestPendingLong')}
+                  variant="secondary"
+                  onPress={handleCancelRequest}
+                  loading={joining}
+                  fill
+                  testID="channel-request-pending"
+                />
+              ) : (
+                <PillButton title={t('channels.requestJoin')} onPress={handleRequest} loading={joining} fill testID="channel-request" />
+              )}
+            </View>
+          )}
+        </ScrollView>
       ) : locked ? (
         <View style={[styles.flex, styles.empty]}>
           <Text style={[styles.emptyTitle, { color: c.text }]}>{t('channels.privateTitle')}</Text>
@@ -567,7 +605,7 @@ export default function ChannelScreen() {
         onClose={() => setReportPostId(null)}
       />
       <ImageViewer visible={!!viewerUrl} imageUrl={viewerUrl ?? ''} onClose={() => setViewerUrl(null)} />
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
@@ -755,6 +793,38 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     marginBottom: 2,
     marginLeft: 4,
+  },
+  overview: {
+    padding: spacing.md,
+    gap: spacing.md - 4,
+  },
+  overviewName: {
+    fontSize: fontSize.xl,
+    fontWeight: fontWeight.bold,
+  },
+  overviewChips: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: spacing.xs + 2,
+  },
+  overviewMeta: {
+    fontSize: fontSize.sm,
+  },
+  overviewCard: {
+    borderRadius: borderRadius.card,
+    padding: 14,
+  },
+  overviewDesc: {
+    fontSize: fontSize.md,
+    lineHeight: 23,
+  },
+  overviewAction: {
+    marginTop: spacing.sm,
+    gap: spacing.sm,
+  },
+  overviewHint: {
+    fontSize: fontSize.sm,
+    textAlign: 'center',
   },
   previews: {
     flexDirection: 'row',

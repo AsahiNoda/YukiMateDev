@@ -5,7 +5,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
   name: 'Slope Link',
   slug: 'slopelink',
-  version: '1.2.1',
+  version: '1.2.2',
   orientation: 'portrait',
   icon: './assets/images/app_icon.png',
   scheme: 'slopelink',
@@ -14,7 +14,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.slopelink.app',
-    buildNumber: '1', // App Store Connect用のビルド番号（同じ version の中で毎回インクリメント。version を上げたら 1 に戻してよい）
+    buildNumber: '2', // App Store Connect用のビルド番号（同じ version の中で毎回インクリメント。version を上げたら 1 に戻してよい）
     infoPlist: {
       NSCameraUsageDescription: 'Slope Linkはプロフィール写真やイベント写真の撮影にカメラを使用します。',
       NSPhotoLibraryUsageDescription: 'Slope Linkはプロフィール写真やイベント写真の選択にフォトライブラリを使用します。',
@@ -22,7 +22,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
   },
   android: {
-    versionCode: 22, // Play Console用の内部バージョン番号（整数、毎回インクリメント。1.2.0 は 21）
+    versionCode: 24, // Play Console用の内部バージョン番号（整数、毎回インクリメント。1.2.0 は 21、1.2.1 は 22、1.2.2 は 23・24）
     adaptiveIcon: {
       backgroundColor: '#E6F4FE',
       foregroundImage: './assets/images/app_icon.png',
@@ -65,6 +65,8 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
       },
     ],
     'expo-notifications',
+    // 縦向き固定・Wi-Fi を「必須ではない」ハードウェアとして宣言（Play Console の配信制限の警告への対応）
+    './plugins/withOptionalHardwareFeatures',
     // Sentryプラグインを一時的に無効化（New Architectureとの互換性問題のため）
     // [
     //   '@sentry/react-native/expo',

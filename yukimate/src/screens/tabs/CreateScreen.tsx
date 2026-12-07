@@ -364,8 +364,13 @@ export default function CreateEventScreen() {
               if (!cancelled || cancelled.length === 0) throw new Error('event not cancelled');
 
               // 参加者に知らせる（中止したあとに送る。宛先はサーバーが探す。失敗しても中止はそのまま）
-              const { notifyEventCancellation } = await import('@/services/eventNotificationService');
-              if (params.eventId) await notifyEventCancellation(params.eventId);
+              // 送信に数秒かかることがあるので待たない
+              const cancelledEventId = params.eventId;
+              if (cancelledEventId) {
+                void import('@/services/eventNotificationService').then(({ notifyEventCancellation }) =>
+                  notifyEventCancellation(cancelledEventId)
+                );
+              }
 
               queryClient.invalidateQueries({ queryKey: ['resortPage', 'upcomingEvents'] });
               queryClient.invalidateQueries({ queryKey: ['home'] });
@@ -594,13 +599,11 @@ export default function CreateEventScreen() {
 
       // 新規作成の場合、★登録ユーザーに通知
       if (!isEditMode) {
-        try {
-          const { notifyStarredUsersOfNewEvent } = await import('@/hooks/useEventCreation');
-          await notifyStarredUsersOfNewEvent(session.user.id, title, eventId);
-        } catch (notifyError) {
-          console.error('Failed to notify starred users:', notifyError);
-          // 通知失敗してもイベント作成は成功として扱う
-        }
+        // 送信に数秒かかることがあるので待たない。通知失敗してもイベント作成は成功として扱う
+        const hostUserId = session.user.id;
+        void import('@/hooks/useEventCreation')
+          .then(({ notifyStarredUsersOfNewEvent }) => notifyStarredUsersOfNewEvent(hostUserId, title, eventId))
+          .catch((notifyError) => console.error('Failed to notify starred users:', notifyError));
       }
 
       // 主催するイベントの開始リマインダーを揃える（新規作成・日時の変更）

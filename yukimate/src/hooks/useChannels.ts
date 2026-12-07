@@ -523,6 +523,26 @@ export function useChannelActions() {
       refresh();
     },
 
+    /**
+     * 名前・説明・参加のしかたを変える（オーナーだけ。RLS channels_update_owner）。
+     * 種類・オーナーなどは DB のトリガー（channels_before_update）が元の値に戻すので送らない。
+     */
+    async updateChannel(channelId: string, input: { name: string; description: string; isPublic: boolean }) {
+      const { data, error } = await supabase
+        .from('channels')
+        .update({
+          name: input.name.trim(),
+          description: input.description.trim() || null,
+          is_public: input.isPublic,
+        })
+        .eq('id', channelId)
+        .select('id');
+      if (error) throw error;
+      // RLS でオーナー以外は0行になる
+      if (!data || data.length === 0) throw new Error('not updated');
+      refresh();
+    },
+
     async archiveChannel(channelId: string) {
       const { data, error } = await supabase
         .from('channels')
@@ -589,6 +609,9 @@ export function useChannelActions() {
 /** 投稿を消せるか（本人・オーナー・モデレーター） */
 export const canDeleteChannelPost = (post: ChannelPost, userId: string | undefined, role: ChannelRole | null) =>
   !!userId && (post.userId === userId || role === 'owner' || role === 'moderator');
+
+/** チャンネルの名前・説明などを編集できるか（オーナーだけ。DB の RLS と同じ） */
+export const canEditChannel = (role: ChannelRole | null) => role === 'owner';
 
 /** このチャンネルで自分が投稿できるか */
 export const canPostInChannel = (kind: ChannelKind, role: ChannelRole | null) =>

@@ -16,8 +16,8 @@ import { IconSymbol } from '@components/ui/icon-symbol';
 import { useColorScheme } from '@hooks/use-color-scheme';
 import type { EventChat } from '@types';
 import { BlurView } from 'expo-blur';
-import { router, useLocalSearchParams } from 'expo-router';
-import React, { useEffect, useMemo, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams, useNavigation } from 'expo-router';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Image } from 'expo-image';
 import {
   ActivityIndicator,
@@ -60,7 +60,18 @@ export default function ChatScreen() {
     }
   }, [routeParams.tab, routeParams.t]);
 
-  const { chats, loading: chatsLoading, error: chatsError, refetch } = useEventChats();
+  // 下のタブバーから「チャット」を開いたときは、いつも「チャット」タブから始める
+  // （タブの画面は開いたまま残るので、前にチャンネルを見ていると次もチャンネルのままだった）
+  const navigation = useNavigation();
+  useEffect(() => {
+    const tabNavigation = navigation.getParent();
+    if (!tabNavigation) return;
+    return tabNavigation.addListener('tabPress' as any, () => {
+      if (!navigation.isFocused()) setActiveTab('chats');
+    });
+  }, [navigation]);
+
+  const { chats, loading: chatsLoading, error: chatsError, refetch, refresh: refreshChats } = useEventChats();
   const {
     applications,
     loading: applicationsLoading,
@@ -71,6 +82,36 @@ export default function ChatScreen() {
   } = useEventApplications();
 
   const unread = useUnreadCounts();
+
+  // 一覧の「最後のメッセージ」を最新に合わせる：
+  // チャットから戻ったとき・未読数が変わったとき（通知が届いたあと前面に戻った、など）に静かに取り直す
+  const refreshChatsRef = useRef(refreshChats);
+  refreshChatsRef.current = refreshChats;
+  const focusedOnce = useRef(false);
+  const isFocusedRef = useRef(false);
+  useFocusEffect(
+    useCallback(() => {
+      isFocusedRef.current = true;
+      if (focusedOnce.current) refreshChatsRef.current();
+      focusedOnce.current = true;
+      return () => {
+        isFocusedRef.current = false;
+      };
+    }, [])
+  );
+  // 未読数が変わったら取り直す。ただし：
+  // - この画面を見ていないとき（チャットの中にいる・別のタブ）は取り直さない（戻ったときに上で取り直す）
+  // - 続けて変わったときは1回にまとめる（メッセージのたびに一覧を何度も取り直すと重くなる）
+  const unreadSeen = useRef(unread.eventTotal);
+  useEffect(() => {
+    if (unreadSeen.current === unread.eventTotal) return;
+    unreadSeen.current = unread.eventTotal;
+    if (!isFocusedRef.current) return;
+    const timer = setTimeout(() => {
+      if (isFocusedRef.current) refreshChatsRef.current();
+    }, 1000);
+    return () => clearTimeout(timer);
+  }, [unread.eventTotal]);
   const channelRequests = useIncomingChannelRequests();
   const channelActions = useChannelActions();
   const [respondingKey, setRespondingKey] = useState<string | null>(null);

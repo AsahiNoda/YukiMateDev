@@ -43,12 +43,10 @@ export async function deleteEvent(
     }
 
     // 全参加者に通知を送信
-    try {
-      await notifyEventCancellation(eventId, eventTitle);
-    } catch (notifyError) {
+    // 送信に数秒かかることがあるので待たない。通知失敗してもキャンセルは成功として扱う
+    notifyEventCancellation(eventId, eventTitle).catch((notifyError) => {
       console.error('Failed to send cancellation notifications:', notifyError);
-      // 通知失敗してもキャンセルは成功として扱う
-    }
+    });
 
     return { success: true };
   } catch (error) {

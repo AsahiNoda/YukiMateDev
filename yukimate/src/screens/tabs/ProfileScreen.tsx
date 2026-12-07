@@ -7,6 +7,7 @@ import { ReportSheet } from '@/components/ReportSheet';
 import { borderRadius, fontSize, fontWeight } from '@/constants/spacing';
 import { levelLabel } from '@/utils/eventDisplay';
 import { getResortName } from '@/utils/resort-helpers';
+import { shareProfile } from '@/utils/profileShare';
 import { useTranslation } from '@/hooks/useTranslation';
 import { getAvatarGradientColors, getBadgeColor } from '@/utils/avatar-utils';
 import { useAuth } from '@contexts/AuthContext';
@@ -391,7 +392,23 @@ function ProfileScreen({ userId }: { userId?: string }) {
 
         {/* Header Actions */}
         <View style={styles.headerActions}>
-
+          {/* プロフィールをシェア（OS のシェアシート。自分・ほかの人どちらも） */}
+          {profile.userId ? (
+            <TouchableOpacity
+              style={[styles.settingsPillButton, { backgroundColor: colors.photoOverlayBackground }]}
+              onPress={() =>
+                shareProfile(profile.userId, t('profile.shareMessage', { name: profile.displayName || t('common.unknown') })).catch(() =>
+                  Alert.alert(t('common.error'), t('profile.shareFailed'))
+                )
+              }
+              hitSlop={{ top: 2, bottom: 2, left: 2, right: 2 }}
+              accessibilityRole="button"
+              accessibilityLabel={t('profile.share')}
+              testID="profile-share-button"
+            >
+              <Ionicons name="share-outline" size={20} color={colors.photoOverlayText} />
+            </TouchableOpacity>
+          ) : null}
 
           {isOwnProfile ? (
             // 自分のプロフィール - 設定（プロフィールの編集はプロフィールの下のボタン）

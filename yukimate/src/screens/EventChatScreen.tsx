@@ -1,4 +1,6 @@
 import { useMarkChatRead } from '@/hooks/useUnreadCounts';
+import { useKeyboardInset } from '@/hooks/useKeyboardInset';
+import { LinkifiedText } from '@/components/ui/LinkifiedText';
 import { ImageViewer } from '@/components/ImageViewer';
 import { RemovablePhoto } from '@/components/ui/RemovablePhoto';
 import { useAppColors } from '@/hooks/useAppColors';
@@ -26,9 +28,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Keyboard,
-  KeyboardAvoidingView,
-  Platform,
   StyleSheet,
   Text,
   Pressable,
@@ -87,33 +86,13 @@ export default function EventChatScreen() {
   const eventRef = useRef<EventDetail | null>(null);
   eventRef.current = event;
 
-  // 入力欄をキーボードの真上に付けるための状態
-  // - iOS：KeyboardAvoidingView（padding）。この画面はスタックのヘッダーを出さず、ヘッダーも中に描いているので
-  //   keyboardVerticalOffset は 0 が正しい（以前の固定値 90 が隙間の原因だった）
-  // - Android：edge-to-edge のため adjustResize で画面が縮まない。KeyboardAvoidingView の height は
-  //   キーボードを閉じたあとも縮んだ高さが残って下に余白ができるので使わず、キーボードの高さを下の余白に入れる
+  // 入力欄をキーボードの真上に付ける（iOS・Android とも useKeyboardInset で計算。KeyboardAvoidingView は使わない）
   const insets = useSafeAreaInsets();
-  const [keyboardVisible, setKeyboardVisible] = useState(false);
-  const [androidKeyboardHeight, setAndroidKeyboardHeight] = useState(0);
-
+  const keyboard = useKeyboardInset();
+  // キーボードが出たら最新のメッセージが見えるようにする
   useEffect(() => {
-    const showEvent = Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow';
-    const hideEvent = Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide';
-    const showSub = Keyboard.addListener(showEvent, (e) => {
-      setKeyboardVisible(true);
-      if (Platform.OS === 'android') setAndroidKeyboardHeight(e.endCoordinates.height);
-      // キーボードが出たら最新のメッセージが見えるようにする
-      setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 50);
-    });
-    const hideSub = Keyboard.addListener(hideEvent, () => {
-      setKeyboardVisible(false);
-      setAndroidKeyboardHeight(0);
-    });
-    return () => {
-      showSub.remove();
-      hideSub.remove();
-    };
-  }, []);
+    if (keyboard.keyboardVisible) setTimeout(() => flatListRef.current?.scrollToEnd({ animated: true }), 50);
+  }, [keyboard.keyboardVisible]);
 
   useEffect(() => {
     initializeChat();
@@ -773,14 +752,15 @@ export default function EventChatScreen() {
               </Pressable>
             ) : null}
             {item.content_text ? (
-              <Text
+              <LinkifiedText
                 style={[
                   styles.text,
                   { color: isOwnMessage ? colors.primaryButtonText : colors.text },
                 ]}
+                linkStyle={{ color: isOwnMessage ? colors.primaryButtonText : colors.tintText }}
               >
                 {item.content_text}
-              </Text>
+              </LinkifiedText>
             ) : null}
           </View>
 
@@ -881,15 +861,7 @@ export default function EventChatScreen() {
   }
 
   return (
-    <KeyboardAvoidingView
-      style={[
-        styles.container,
-        { backgroundColor: colors.background, paddingBottom: androidKeyboardHeight },
-      ]}
-      behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      enabled={Platform.OS === 'ios'}
-      keyboardVerticalOffset={0}
-    >
+    <View style={[styles.container, { backgroundColor: colors.background, paddingBottom: keyboard.bottom }]}>
       {/* Fixed Header */}
       {renderHeader()}
 
@@ -911,7 +883,7 @@ export default function EventChatScreen() {
             backgroundColor: colors.card,
             borderTopColor: colors.divider,
             // キーボードが出ていないときだけホームインジケーター／ナビゲーションバーの分を空ける
-            paddingBottom: spacing.md + (keyboardVisible ? 0 : insets.bottom),
+            paddingBottom: spacing.md + keyboard.safeBottom,
           },
         ]}
       >
@@ -970,7 +942,7 @@ export default function EventChatScreen() {
       </View>
 
       <ImageViewer visible={!!viewerUrl} imageUrl={viewerUrl ?? ''} onClose={() => setViewerUrl(null)} />
-    </KeyboardAvoidingView>
+    </View>
   );
 }
 
