@@ -14,7 +14,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
   ios: {
     supportsTablet: true,
     bundleIdentifier: 'com.slopelink.app',
-    buildNumber: '2', // App Store Connect用のビルド番号（同じ version の中で毎回インクリメント。version を上げたら 1 に戻してよい）
+    buildNumber: '3', // App Store Connect用のビルド番号（同じ version の中で毎回インクリメント。version を上げたら 1 に戻してよい）
     infoPlist: {
       NSCameraUsageDescription: 'Slope Linkはプロフィール写真やイベント写真の撮影にカメラを使用します。',
       NSPhotoLibraryUsageDescription: 'Slope Linkはプロフィール写真やイベント写真の選択にフォトライブラリを使用します。',
@@ -22,7 +22,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     },
   },
   android: {
-    versionCode: 24, // Play Console用の内部バージョン番号（整数、毎回インクリメント。1.2.0 は 21、1.2.1 は 22、1.2.2 は 23・24）
+    versionCode: 25, // Play Console用の内部バージョン番号（整数、毎回インクリメント。1.2.0 は 21、1.2.1 は 22、1.2.2 は 23・24・25）
     adaptiveIcon: {
       backgroundColor: '#E6F4FE',
       foregroundImage: './assets/images/app_icon.png',

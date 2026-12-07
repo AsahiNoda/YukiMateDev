@@ -80,8 +80,17 @@ export function useNotifications() {
       }, 0);
     });
 
-    // トークンが変わったとき（再インストール・OS 側の更新）
-    const tokenSub = Notifications.addPushTokenListener(() => {
+    // トークンが変わったとき（再インストール・OS 側の更新）。
+    // このリスナーはトークンを「取得するたび」にも呼ばれ、getExpoPushTokenAsync 自身もトークンを取得するので、
+    // 端末のトークンが前回と同じなら何もしない（しないと取得→通知→取得…と無限に続き、JS が固まる）
+    let lastDeviceToken: string | null = null;
+    const tokenSub = Notifications.addPushTokenListener((deviceToken) => {
+      const next = typeof deviceToken.data === 'string' ? deviceToken.data : JSON.stringify(deviceToken.data);
+      if (next === lastDeviceToken) return;
+      const isFirst = lastDeviceToken === null;
+      lastDeviceToken = next;
+      // 最初の1回は起動時の取得（上の registerForPushNotificationsAsync）によるものなので取り直さない
+      if (isFirst) return;
       Notifications.getExpoPushTokenAsync({ projectId: Constants.expoConfig?.extra?.eas?.projectId })
         .then(({ data }) => {
           if (cancelled || !data) return;
